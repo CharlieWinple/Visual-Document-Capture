@@ -1,7 +1,7 @@
 """One overlay per screen, each with an explicit physical monitor mapping."""
 from PySide6.QtCore import Qt, QRectF, QPointF, Signal, QObject
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QApplication, QWidget
+from PySide6.QtWidgets import QApplication, QWidget, QHBoxLayout, QPushButton
 from vdc.capture.region import logical_to_physical
 
 
@@ -17,6 +17,21 @@ class SelectionOverlay(QWidget):
         self.anchor = QPointF()
         self.before = QRectF()
         self.mode = ""
+        self.pointer = QPointF()
+        self.toolbar = QWidget(self)
+        self.toolbar.setStyleSheet("background: #ffffff; color: #173c50; border-radius: 4px;")
+        buttons = QHBoxLayout(self.toolbar)
+        buttons.setContentsMargins(5, 4, 5, 4)
+        self.confirm_button = QPushButton("确认")
+        self.cancel_button = QPushButton("取消")
+        for button in (self.cancel_button, self.confirm_button):
+            button.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            buttons.addWidget(button)
+        self.confirm_button.setStyleSheet("background: #136e60; color: white; padding: 4px 12px;")
+        self.confirm_button.clicked.connect(self.confirm)
+        self.cancel_button.clicked.connect(self.cancelled.emit)
+        self.toolbar.hide()
         self.setWindowFlags(Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
         self.setGeometry(screen.geometry())
         self.setCursor(Qt.CursorShape.CrossCursor)
@@ -43,11 +58,36 @@ class SelectionOverlay(QWidget):
         painter.setPen(QColor("white"))
         painter.drawText(QRectF(30, 20, self.width() - 60, 56), Qt.AlignmentFlag.AlignVCenter,
                          "拖动框选；拖动边缘可调整，内部可移动。Enter 确认 · 右键或 Esc 取消\n请保留纸张左右背景及页间空隙，避开工具栏与滚动条。")
+        if self.mode and not self.snapshot.isNull():
+            self.paint_magnifier(painter)
+
+    def paint_magnifier(self, painter):
+        # Sample native pixels from the frozen screen before drawing the overlay.
+        side, zoom, offset = 21, 6, 20
+        size = side * zoom
+        px, py = self.pointer.x(), self.pointer.y()
+        x = px + offset if px + offset + size < self.width() else px - offset - size
+        y = py + offset if py + offset + size < self.height() else py - offset - size
+        target = QRectF(max(0, x), max(0, y), size, size)
+        scale = self.screen_info.devicePixelRatio()
+        cx = min(self.snapshot.width() - 1, int(px * scale))
+        cy = min(self.snapshot.height() - 1, int(py * scale))
+        source = QRectF(cx - side // 2, cy - side // 2, side, side)
+        painter.fillRect(target, QColor("#263238"))
+        painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform, False)
+        painter.drawPixmap(target, self.snapshot, source)
+        painter.setPen(QPen(QColor("#27d8c2"), 1))
+        painter.drawRect(target)
+        center = target.center()
+        painter.drawLine(QPointF(target.left(), center.y()), QPointF(target.right(), center.y()))
+        painter.drawLine(QPointF(center.x(), target.top()), QPointF(center.x(), target.bottom()))
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
             return
         self.anchor = event.position()
+        self.pointer = self.anchor
+        self.toolbar.hide()
         self.before = QRectF(self.selection)
         p, r, hit = self.anchor, self.selection, 10
         self.mode = ""
@@ -67,10 +107,14 @@ class SelectionOverlay(QWidget):
         self.update()
 
     def mouseMoveEvent(self, event):
-        if not event.buttons() & Qt.MouseButton.LeftButton:
+        if not self.mode or not event.buttons() & Qt.MouseButton.LeftButton:
             return
-        p = QPointF(max(0, min(self.width(), event.position().x())),
-                    max(0, min(self.height(), event.position().y())))
+        self.update_selection(event.position())
+
+    def update_selection(self, position):
+        p = QPointF(max(0, min(self.width(), position.x())),
+                    max(0, min(self.height(), position.y())))
+        self.pointer = p
         if self.mode == "new":
             r = QRectF(self.anchor, p).normalized()
         elif self.mode == "move":
@@ -96,20 +140,40 @@ class SelectionOverlay(QWidget):
         if event.button() == Qt.MouseButton.RightButton:
             self.cancelled.emit()
             return
-        super().mouseReleaseEvent(event)
+        if event.button() == Qt.MouseButton.LeftButton and self.mode:
+            self.update_selection(event.position())
+            self.mode = ""
+            if not self.selection.isEmpty():
+                self.toolbar.adjustSize()
+                w, h = self.toolbar.width(), self.toolbar.height()
+                r = self.selection
+                y = r.bottom() + 8
+                if y + h > self.height():
+                    y = r.top() - h - 8 if r.top() >= h + 8 else self.height() - h
+                self.toolbar.move(int(max(0, min(self.width() - w, r.right() - w))), int(y))
+                self.confirm_button.setEnabled(self.selected_region() is not None)
+                self.confirm_button.setToolTip("选区至少需要 64 × 96 个物理像素")
+                self.toolbar.show()
+
+    def selected_region(self):
+        r = self.selection
+        try:
+            return logical_to_physical((r.x(), r.y(), r.width(), r.height()),
+                                       (self.width(), self.height()), self.monitor,
+                                       self.screen_info.devicePixelRatio())
+        except ValueError:
+            return None
+
+    def confirm(self):
+        region = self.selected_region()
+        if region is not None:
+            self.accepted.emit(region)
 
     def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.cancelled.emit()
         elif event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
-            r = self.selection
-            try:
-                region = logical_to_physical((r.x(), r.y(), r.width(), r.height()),
-                                             (self.width(), self.height()), self.monitor,
-                                             self.screen_info.devicePixelRatio())
-            except ValueError:
-                return
-            self.accepted.emit(region)
+            self.confirm()
 
 
 class RegionSelector(QObject):

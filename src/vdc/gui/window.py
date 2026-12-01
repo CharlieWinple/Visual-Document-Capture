@@ -7,7 +7,7 @@ import time
 import json
 import numpy as np
 from PIL import Image
-from PySide6.QtCore import Qt, QTimer, QSize, QEvent, QPoint, QUrl
+from PySide6.QtCore import Qt, QTimer, QSize, QEvent, QPoint, QUrl, QFile, QLockFile, QStandardPaths
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPixmap, QDesktopServices, QPen
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QFileDialog, QFormLayout, QGraphicsScene, QGraphicsView,
@@ -129,6 +129,14 @@ class MainWindow(QMainWindow):
         top.setContentsMargins(0, 0, 0, 0)
         self.new_button = self._button("新建采集", self.select_region, top)
         self.open_button = self._button("打开会话", self.open_session, top)
+        self.manage_button = QPushButton("会话管理")
+        menu = QMenu(self.manage_button)
+        self.current_folder_action = menu.addAction("打开当前会话文件夹", self.open_current_folder)
+        menu.addAction("打开所有会话所在目录", self.open_sessions_folder)
+        menu.addSeparator()
+        menu.addAction("选择会话并移至回收站…", self.clean_session)
+        self.manage_button.setMenu(menu)
+        top.addWidget(self.manage_button)
         self.start_button = self._button("开始采集", self.start_capture, top)
         self.pause_button = self._button("暂停", self.pause_capture, top)
         self.finish_button = self._button("结束并预览", self.finish_capture, top)
@@ -351,7 +359,8 @@ class MainWindow(QMainWindow):
         paused = running and self.worker.pause_event.is_set()
         self.recovery_button.setEnabled(bool(self.directory and not busy and (not running or paused)
                                             and (self.directory / "session.json").exists()))
-        for button in [self.new_button, self.open_button, self.demo_button]:
+        self.current_folder_action.setEnabled(self.directory is not None)
+        for button in [self.new_button, self.open_button, self.demo_button, self.manage_button]:
             button.setEnabled(not busy and not running)
         self.start_button.setText("继续采集" if running or self.store is not None else
                                  "开始自动采集" if self.automatic.isChecked() else "开始采集")
@@ -684,6 +693,66 @@ class MainWindow(QMainWindow):
         if event.type() == QEvent.Type.WindowStateChange and not self.isMinimized() and self.worker and not self.background_capture():
             self.pause_capture()
 
+    def open_current_folder(self):
+        if self.directory and not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.directory.resolve()))):
+            self.error(f"无法打开会话文件夹：{self.directory}")
+
+    def open_sessions_folder(self):
+        try:
+            self.session_root.mkdir(exist_ok=True, parents=True)
+        except OSError as exc:
+            self.error(exc)
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(str(self.session_root.resolve()))):
+            self.error(f"无法打开会话目录：{self.session_root}")
+
+    def clean_session(self):
+        if self.worker or self.job or self.selecting:
+            return
+        chosen = QFileDialog.getExistingDirectory(self, "选择要移至回收站的会话文件夹",
+                                                  str(self.session_root), QFileDialog.Option.DontResolveSymlinks)
+        if not chosen:
+            return
+        folder = Path(chosen)
+        root = self.session_root.resolve()
+        if (folder.parent.resolve() != root or folder.resolve() != root / folder.name
+                or not any((folder / name).is_file() for name in ("capture.json", "session.json"))):
+            self.error("请选择会话目录内包含 capture.json 或 session.json 的会话文件夹。")
+            return
+        answer = QMessageBox.question(self, "清理会话", f"将整个会话文件夹及其中的所有文件移至回收站？\n\n{folder}",
+                                      QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                                      QMessageBox.StandardButton.No)
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+        lock = QLockFile(str(folder / "capture.lock"))
+        lock.setStaleLockTime(0)
+        if not lock.tryLock(0):
+            self.error("无法锁定此会话。请检查写入权限，并确认其他窗口已结束采集。")
+            return
+        # Windows needs the lock file handle closed before moving its parent.
+        lock.unlock()
+        current = self.directory is not None and self.directory.resolve() == folder.resolve()
+        success, _ = QFile.moveToTrash(str(folder))
+        if not success:
+            self.error(f"无法将会话移至回收站：{folder}")
+            return
+        if current:
+            self.directory = self.region = self.store = self.review = None
+            self.metadata = {}
+            self.undo_stack.clear()
+            self.pages.clear()
+            self.scene.clear()
+            self.page_jump.setRange(1, 1)
+            self.reviewed.setChecked(False)
+            self.page_heading.setText("页面预览 · 采集后可检查和调整页面")
+            self.region_label.setText("尚未选择区域。框选时请保留页间空隙。")
+            self.path_label.setText(f"会话目录：{root}")
+            self.summary_button.setText("就绪 · 点击查看采集设置与提示")
+            self.summary_button.setToolTip("")
+            self.show_capture_hint()
+        self.status.setText(f"会话已移至回收站 · {folder.name}")
+        self.update_controls()
+
     def open_session(self):
         directory = QFileDialog.getExistingDirectory(self, "选择包含 session.json 的会话文件夹", str(self.session_root))
         if directory:
@@ -981,7 +1050,9 @@ class MainWindow(QMainWindow):
             return
         if warnings and QMessageBox.question(self, "确认导出当前内容", "以下问题仍然存在，导出不会补齐缺失内容：\n\n" + "\n".join(warnings) + "\n\n仍要导出当前页面吗？") != QMessageBox.StandardButton.Yes:
             return
-        filename, _ = QFileDialog.getSaveFileName(self, "导出图像 PDF", str(self.directory / "document.pdf"), "PDF 文件 (*.pdf)")
+        desktop = Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation))
+        suggested = desktop / datetime.now().strftime("output-%y%d%H%M.pdf")
+        filename, _ = QFileDialog.getSaveFileName(self, "导出图像 PDF", str(suggested), "PDF 文件 (*.pdf)")
         if not filename:
             return
         destination = Path(filename)

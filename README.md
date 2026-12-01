@@ -4,11 +4,11 @@
 
 面向 Windows 11 的本地、视觉优先文档采集项目。从用户选定区域的可见像素恢复连续内容和原始分页，不读取 DOM、浏览器内部数据、PDF.js 或网络原始资源。
 
-**当前为页高辅助连接试验版（0.4.2）。** 已实现框选 → 手动或自动滚动采集 → 分页预览和修正 → 多页 PDF 导出，并支持调整裁切、分页线、可视化标定和撤销。支持副屏可见定向滚动、提前减步、有界空白探测及独立截图保留；新增有实际像素重叠时的页高辅助连接，推算位置须检查。
+**当前为页高辅助连接试验版（0.4.6）。** 已实现框选 → 手动或自动滚动采集 → 分页预览和修正 → 多页 PDF 导出，并支持调整裁切、分页线、可视化标定和撤销。支持副屏可见定向滚动、提前减步、有界空白探测及独立截图保留；新增有实际像素重叠时的页高辅助连接，推算位置须检查。
 
 ## 安装与运行
 
-Windows 11 x64 可从 [v0.4.2 预发布版](https://github.com/CharlieWinple/Visual-Document-Capture/releases/tag/v0.4.2) 下载免安装 ZIP。完整解压后双击 `VisualDocumentCapture.exe`，无需安装 Python；保留 `_internal` 文件夹，会话和日志保存在解压目录的 `sessions` 与 `logs`。程序未签名，尚未完成全新电脑及所有阅读器兼容性验收。下面是源码运行方式。
+Windows 11 x64 可从 [v0.4.6 预发布版](https://github.com/CharlieWinple/Visual-Document-Capture/releases/tag/v0.4.6) 下载免安装 ZIP。完整解压后双击 `VisualDocumentCapture.exe`，无需安装 Python；保留 `_internal` 文件夹，会话和日志保存在解压目录的 `sessions` 与 `logs`。程序未签名，尚未完成全新电脑及所有阅读器兼容性验收。下面是源码运行方式。
 
 需要 Python 3.12+。开发环境使用 Python 3.13。Windows PowerShell 在项目目录执行：
 

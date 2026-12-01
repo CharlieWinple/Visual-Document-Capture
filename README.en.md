@@ -4,11 +4,11 @@
 
 A local, visual-first document capture project for Windows 11. It reconstructs continuous content and original pagination from visible pixels in a user-selected region, without reading the DOM, browser internals, PDF.js, or original network resources.
 
-**Currently an experimental release with page-height-assisted joining (0.4.2).** The workflow supports region selection → manual or automatic scrolling capture → pagination preview and correction → multipage PDF export, including crop adjustments, page boundaries, visual calibration, and undo. Features include directed scrolling on a visible secondary display, early step reduction, bounded blank-area probing, and separately retained screenshots. Page-height-assisted joining requires actual pixel overlap; inferred positions must be reviewed.
+**Currently an experimental release with page-height-assisted joining (0.4.6).** The workflow supports region selection → manual or automatic scrolling capture → pagination preview and correction → multipage PDF export, including crop adjustments, page boundaries, visual calibration, and undo. Features include directed scrolling on a visible secondary display, early step reduction, bounded blank-area probing, and separately retained screenshots. Page-height-assisted joining requires actual pixel overlap; inferred positions must be reviewed.
 
 ## Installation and launch
 
-On Windows 11 x64, download the portable ZIP from the [v0.4.2 prerelease](https://github.com/CharlieWinple/Visual-Document-Capture/releases/tag/v0.4.2). Extract the entire archive and double-click `VisualDocumentCapture.exe`; Python is not required. Keep the `_internal` folder. Sessions and logs are saved in `sessions` and `logs` inside the extracted directory. The application is unsigned and has not completed acceptance testing on clean machines or across all readers. To run from source, follow the steps below.
+On Windows 11 x64, download the portable ZIP from the [v0.4.6 prerelease](https://github.com/CharlieWinple/Visual-Document-Capture/releases/tag/v0.4.6). Extract the entire archive and double-click `VisualDocumentCapture.exe`; Python is not required. Keep the `_internal` folder. Sessions and logs are saved in `sessions` and `logs` inside the extracted directory. The application is unsigned and has not completed acceptance testing on clean machines or across all readers. To run from source, follow the steps below.
 
 Python 3.12+ is required. Development uses Python 3.13. Run these commands in Windows PowerShell from the project directory:
 

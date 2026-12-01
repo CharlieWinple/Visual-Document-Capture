@@ -1,12 +1,14 @@
 """Offscreen Qt tests exercise workflow, real thread lifetime and export dialogs."""
 import os
+import re
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import time
 from pathlib import Path
 import numpy as np
 import pytest
 pytest.importorskip("PySide6")
-from PySide6.QtCore import QPoint, Qt
+from PySide6.QtCore import QFile, QPoint, Qt, QStandardPaths
+from PySide6.QtGui import QColor, QImage, QPainter, QPixmap
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from vdc.app.fixtures import make_fixture
@@ -46,13 +48,51 @@ def test_selection_drag_resize_and_confirm(app):
     overlay.show()
     QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(100, 100))
     QTest.mouseMove(overlay, QPoint(400, 400))
+    assert overlay.mode == "new" and not overlay.toolbar.isVisible()
+    # A single native pixel should fill the central zoom cell, even on a scaled display.
+    source = QImage(overlay.snapshot.size(), QImage.Format.Format_RGB32)
+    source.fill(QColor("black"))
+    source.setPixelColor(int(400 * dpr), int(400 * dpr), QColor("red"))
+    overlay.snapshot = QPixmap.fromImage(source)
+    lens = QImage(overlay.size(), QImage.Format.Format_RGB32)
+    lens.fill(QColor("black"))
+    painter = QPainter(lens)
+    overlay.paint_magnifier(painter)
+    painter.end()
+    x = 420 if 546 < overlay.width() else 254
+    y = 420 if 546 < overlay.height() else 254
+    assert lens.pixelColor(x + 61, y + 61) == QColor("red")
     QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(400, 400))
+    assert overlay.toolbar.isVisible() and not selected
     QTest.mousePress(overlay, Qt.MouseButton.LeftButton, pos=QPoint(400, 250))
     QTest.mouseMove(overlay, QPoint(450, 250))
     QTest.mouseRelease(overlay, Qt.MouseButton.LeftButton, pos=QPoint(450, 250))
     QTest.keyClick(overlay, Qt.Key.Key_Return)
     assert selected == [Region(-1000 + round(100 * dpr), 20 + round(100 * dpr), round(350 * dpr), round(300 * dpr))]
+    QTest.mouseClick(overlay.confirm_button, Qt.MouseButton.LeftButton)
+    assert selected == [selected[0]] * 2
+    cancelled = []
+    overlay.cancelled.connect(lambda: cancelled.append(True))
+    QTest.mouseClick(overlay.cancel_button, Qt.MouseButton.LeftButton)
+    assert cancelled == [True]
     overlay.close()
+
+
+def test_clean_session_requires_confirmation_and_clears_current(app, tmp_path, monkeypatch):
+    window = MainWindow(tmp_path)
+    window.region_selected(Region(0, 0, 120, 120))
+    folder = window.directory
+    moved = []
+    monkeypatch.setattr(QFileDialog, "getExistingDirectory", lambda *args: str(folder))
+    monkeypatch.setattr(QFile, "moveToTrash", lambda path: (moved.append(path) is None, ""))
+    answers = iter([QMessageBox.StandardButton.No, QMessageBox.StandardButton.Yes])
+    monkeypatch.setattr(QMessageBox, "question", lambda *args: next(answers))
+    window.clean_session()
+    assert not moved and window.directory == folder
+    window.clean_session()
+    assert moved == [str(folder)] and window.directory is None
+    assert not window.start_button.isEnabled()
+    window.close()
 
 
 def test_repeated_geometry_warnings_share_one_message():
@@ -123,7 +163,12 @@ def test_window_preview_edit_and_pdf_export(app, tmp_path, monkeypatch):
         errors.clear()
         window.reviewed.setChecked(True)
         destination = tmp_path / "desktop.pdf"
-        monkeypatch.setattr(QFileDialog, "getSaveFileName", lambda *a, **k: (str(destination), "PDF"))
+        def save_dialog(parent, title, suggested, file_filter):
+            assert Path(suggested).parent == Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.DesktopLocation))
+            assert re.fullmatch(r"output-\d{8}\.pdf", Path(suggested).name)
+            return str(destination), "PDF"
+
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", save_dialog)
         monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.StandardButton.Yes)
         window.export_pdf()
         wait_for(app, lambda: window.job is None)
